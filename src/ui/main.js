@@ -7,6 +7,7 @@ import {
 } from './motion.js';
 import { playCue, armAudioUnlock } from './sound.js';
 import { readSave, writeSave, clearSave, describeSave } from './save.js';
+import { trackGameStart, trackGameEnd, trackGameError, installLeaveTracking } from './analytics.js';
 
 // ---------------------------------------------------------------------------
 // THE THREE MODULES THE LANDING PAGE CANNOT USE (9 August, stage 1, plan
@@ -92,6 +93,8 @@ let undoStack = [];
 // NO pagehide AND NO visibilitychange HANDLER. It would exist only to capture a
 // mid-turn state, which is the one thing this refuses to store, and it would
 // quietly reintroduce the problem the turn boundary was chosen to avoid.
+// (analytics.js does add a pagehide listener, but it only REPORTS a game_left
+// event to Google Analytics. It never calls saveNow, so this rule still holds.)
 let lastSavedTurn = null;
 let resumedThisGame = false;
 
@@ -113,7 +116,15 @@ function maybeSave() {
   onIdle(saveNow);
 }
 
+// init() runs again on every "play again" and on discarding a save, so the
+// leave listener is installed on the first call only.
+let leaveTrackingInstalled = false;
+
 function init() {
+  if (!leaveTrackingInstalled) {
+    leaveTrackingInstalled = true;
+    installLeaveTracking(() => gameState);
+  }
   const app = document.getElementById('app');
   // A RELOAD OPENS AT THE TOP TOO (10 August). The browser's default is to
   // restore the scroll offset a reload was fired from, and it does so after the
@@ -238,6 +249,7 @@ async function startGame(playerConfigs, { tastingMenu = false } = {}) {
   gameState = createGame(playerConfigs, statsCollector, {
     tastingMenus: tastingMenu ? null : [],
   });
+  trackGameStart(gameState);
   autoPlayMode = playerConfigs.every(p => !p.isHuman);
 
   mountGameScreen();
@@ -318,6 +330,7 @@ async function resumeGame(env) {
     autoPlayMode = gameState.players.every(p => !p.isHuman);
     resumedThisGame = true;
     lastSavedTurn = env.turn;
+    trackGameStart(gameState, { resumed: true });
 
     // Every tile in the game is a new object after a JSON round trip, so the
     // count starts from the truth rather than counting a stale seat up from
@@ -756,7 +769,10 @@ async function autoPlayGame() {
             updateDisplay();
 
             if (!sweepMove) {
-              // No valid sweeps - game should be over, but end it just in case
+              // No valid sweeps - game should be over, but end it just in case.
+              // This never reaches onGameEnd, so it is reported as an error or
+              // the game would vanish from the analytics figures.
+              trackGameError(gameState, 'bot found no valid sweep');
               gameState.gameOver = true;
               break;
             }
@@ -849,6 +865,7 @@ async function autoPlayGame() {
         }
       } catch (e) {
         console.error('AI error:', e);
+        trackGameError(gameState, e);
         gameState.gameOver = true;
         break;
       }
@@ -879,6 +896,7 @@ function onGameEnd() {
   // the end screen must not be dragged back into it. Cleared BEFORE the end
   // screen renders, so there is no frame in which a finished game is resumable.
   clearSave();
+  trackGameEnd(gameState, getWinningPlayers(gameState));
   const app = document.getElementById('app');
   const gameStats = statsCollector?.getReport() || {};
   renderEndScreen(
