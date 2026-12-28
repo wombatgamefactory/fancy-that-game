@@ -125,3 +125,7 @@ of any card that disagrees).
 ## Configuration
 
 See [CLAUDE.md](CLAUDE.md) for detailed design notes and constants.
+
+## Copyright
+
+© 2026 Dean Morris. All rights reserved. See [LICENSE](LICENSE).
